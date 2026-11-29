@@ -1,0 +1,4 @@
+[submodule "R2D2Engine2D"]
+	path = R2D2Engine2D
+	url = https://github.com/Ethan23066/R2D2Engine2D/
+	branch = testing-cmake-migration
