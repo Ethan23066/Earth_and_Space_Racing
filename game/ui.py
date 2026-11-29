@@ -116,44 +116,35 @@ class RaceHUD:
             road_cells: list[tuple[int, int]],
             finish_cells: set[tuple[int, int]],
             karts_info: list[tuple[str, float, float, bool]],
-            standings_progress: list[tuple[float, int, bool]],
+            standings_progress: list[tuple[float, float, int, bool]],
     ):
-        # --- 1. RAIL DE CLASSEMENT AVEC PASTILLES NUMÉROTÉES (Bord gauche) ---
+        # --- 1. RAIL DE CLASSEMENT (Top 12 + Joueur pour rester fluide même à 1000 IA) ---
         if standings_progress:
             rail_x = -0.92
             rail_y_min = -0.62
             rail_y_max = 0.62
             rail_h = rail_y_max - rail_y_min
 
-            # Fond discret + trait vertical central
             draw_fn(self.box_tex, rail_x, 0.0, 0.11, rail_h + 0.10, angle=0.0, col=(0.02, 0.03, 0.05, 0.72))
             draw_fn(self.box_tex, rail_x, 0.0, 0.008, rail_h, angle=0.0, col=(0.45, 0.52, 0.62, 0.85))
 
-            # Trie du 1er (index 0) au 8e (index 7)
-            ordered = sorted(standings_progress, reverse=True)
-            n_karts = len(ordered)
-
-            # Dessine les bots d'abord, puis la pastille du joueur par-dessus
             badges = []
-            for rank_idx, (_, lap_ratio, eid, is_player) in enumerate(ordered):
-                rank_num = rank_idx + 1
-                py = rail_y_min + max(0.0, min(1.0, lap_ratio)) * rail_h
-                badges.append((is_player, rank_num, py))
+            for rank_idx, (_, lap_ratio, eid, is_player) in enumerate(standings_progress):
+                if rank_idx < 12 or is_player:
+                    rank_num = rank_idx + 1
+                    py = rail_y_min + max(0.0, min(1.0, lap_ratio)) * rail_h
+                    badges.append((is_player, rank_num, py))
 
-            for is_player, rank_num, py in sorted(badges, key=lambda b: b):
+            for is_player, rank_num, py in sorted(badges, key=lambda b: b[0]):
                 if is_player:
-                    # Pastille joueur (double bordure or/cyan)
                     draw_fn(self.box_tex, rail_x, py, 0.068, 0.078, angle=0.0, col=(1.0, 0.85, 0.20, 1.0))
                     draw_fn(self.box_tex, rail_x, py, 0.056, 0.064, angle=0.0, col=(0.10, 0.80, 0.95, 1.0))
-                    self.draw_text(draw_fn, str(rank_num), rail_x, py, 0.020, 0.036, col=(0.02, 0.04, 0.08, 1.0),
-                                   align="center")
+                    self.draw_text(draw_fn, str(rank_num), rail_x, py, 0.020, 0.036, col=(0.02, 0.04, 0.08, 1.0), align="center")
                 else:
-                    # Pastille bot
                     draw_fn(self.box_tex, rail_x, py, 0.048, 0.056, angle=0.0, col=(0.85, 0.25, 0.30, 0.92))
-                    self.draw_text(draw_fn, str(rank_num), rail_x, py, 0.016, 0.028, col=(1.0, 1.0, 1.0, 1.0),
-                                   align="center")
+                    self.draw_text(draw_fn, str(rank_num), rail_x, py, 0.016, 0.028, col=(1.0, 1.0, 1.0, 1.0), align="center")
 
-        # --- 2. MINIMAP TEMPS RÉEL (Bas-Droite) ---
+        # --- 2. MINIMAP TEMPS RÉEL (Bas-Droite, échantillonnée à 45 points max) ---
         mm_h = 0.35
         mm_w = mm_h * (750.0 / 900.0)
         cx, cy = 0.95 - mm_w * 0.5, -0.95 + mm_h * 0.5
@@ -171,7 +162,9 @@ class RaceHUD:
             col = (1.0, 1.0, 1.0, 0.95) if (gx, gy) in finish_cells else (0.42, 0.48, 0.56, 0.95)
             draw_fn(self.box_tex, px, py, cell_w * 0.95, cell_h * 0.95, angle=0.0, col=col)
 
-        for _, kx, ky, is_player in sorted(karts_info, key=lambda item: item):
+        step = max(1, len(karts_info) // 45)
+        sampled_karts = [k for idx, k in enumerate(karts_info) if idx % step == 0 or k[3]]
+        for _, kx, ky, is_player in sorted(sampled_karts, key=lambda item: item[3]):
             px = x0 + kx * cell_w
             py = y0 - ky * cell_h
             dot_col = (0.15, 0.95, 1.0, 1.0) if is_player else (1.0, 0.30, 0.35, 1.0)

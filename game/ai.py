@@ -1,12 +1,14 @@
 """
 Pilote IA haute performance (Spatial Hash O(1) + Multi-cœurs Python 3.14t).
-Supporte 100+ IA à 60 FPS sans ralentissement.
+Cadence adaptative 100 Hz -> 10 Hz en arrière-plan.
 """
 
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 import math
 import os
+import threading
+import time
 from ecs import AIDriver, KartPhysics, RaceProgress, Sprite, Transform, World
 
 
@@ -91,22 +93,62 @@ class AIDriverSystem:
         self.progress_map = progress_map
         self.ordered_cells = ordered_cells
         self.total_cells = max(1, len(ordered_cells))
-
-        # Pré-cache en set pour lookup O(1) instantané sans appeler _has_gid
         self.road_set = set(ordered_cells)
 
+        self.wall_set = set()
+        if ordered_cells:
+            max_x = max(x for x, _ in ordered_cells) + 6
+            max_y = max(y for _, y in ordered_cells) + 6
+            for gy in range(-2, max_y):
+                for gx in range(-2, max_x):
+                    if is_wall_fn(gx + 0.5, gy + 0.5):
+                        self.wall_set.add((gx, gy))
+
         total_cores = os.cpu_count() or 2
-        self.worker_count = max(1, total_cores - 1)
+        self.worker_count = max(1, total_cores - 2)
         self.executor = ThreadPoolExecutor(max_workers=self.worker_count, thread_name_prefix="AIWorker")
+        self._running = False
+        self.current_hz = 100
+
+    def start_adaptive_loop(self, world: World, max_hz: float = 100.0, min_hz: float = 10.0):
+        self._running = True
+        self._world = world
+        self._min_dt = 1.0 / max_hz
+        self._max_dt = 1.0 / min_hz
+        self.current_hz = int(max_hz)
+        self._bg_thread = threading.Thread(target=self._adaptive_loop, name="AIMasterAdaptive", daemon=True)
+        self._bg_thread.start()
+
+    def _adaptive_loop(self):
+        last = time.perf_counter()
+        adaptive_dt = self._min_dt
+        while self._running:
+            try:
+                t0 = time.perf_counter()
+                dt = min(t0 - last, 0.12)
+                last = t0
+
+                self.update(self._world, dt)
+
+                elapsed = time.perf_counter() - t0
+                adaptive_dt = min(self._max_dt, max(self._min_dt, elapsed * 2.2))
+                self.current_hz = int(round(1.0 / adaptive_dt))
+
+                sleep_time = adaptive_dt - elapsed
+                if sleep_time > 0.0005:
+                    time.sleep(sleep_time)
+            except Exception as e:
+                print(f"[ERREUR THREAD IA] {e}")
+                time.sleep(0.1)
 
     def shutdown(self):
+        self._running = False
         self.executor.shutdown(wait=False)
 
     def spawn_opponents(self, world: World, ordered_cells: list, car_textures: list, player_car_idx: int,
                         base_spd: float, grass_spd: float, accel: float, count: int = 7):
         n_cells = len(ordered_cells)
         for i in range(count):
-            # Répartit la grille de départ sur plusieurs lignes si count est grand (ex: 100 IA)
             row_back = (i // 2) + 2
             lane_offset = -0.22 if (i % 2 == 0) else 0.22
             spawn_idx = (n_cells - row_back) % n_cells
@@ -114,10 +156,8 @@ class AIDriverSystem:
             nxt_x, nxt_y = ordered_cells[(spawn_idx + 1) % n_cells]
             ai_angle = math.atan2(-(nxt_x - ax), -(nxt_y - ay))
 
-            perp_x = math.cos(ai_angle) * lane_offset
-            perp_y = -math.sin(ai_angle) * lane_offset
-            sx = ax + 0.5 + perp_x
-            sy = ay + 0.5 + perp_y
+            sx = ax + 0.5 + math.cos(ai_angle) * lane_offset
+            sy = ay + 0.5 - math.sin(ai_angle) * lane_offset
             if self.is_wall(sx, sy):
                 sx, sy = ax + 0.5, ay + 0.5
 
@@ -134,11 +174,10 @@ class AIDriverSystem:
             )
 
     def _nearest_track_index(self, x: float, y: float) -> int:
-        idx = self.progress_map.get((int(x), int(y)))
+        ix, iy = int(x), int(y)
+        idx = self.progress_map.get((ix, iy))
         if idx is not None:
             return idx
-        # Recherche locale dans un rayon de 3 cases avant de parcourir tout le circuit
-        ix, iy = int(x), int(y)
         for r in range(1, 4):
             for dy in range(-r, r + 1):
                 for dx in range(-r, r + 1):
@@ -155,26 +194,24 @@ class AIDriverSystem:
         steps_count = 0
         kart_penalty = 0.0
         road_set = self.road_set
-        is_wall = self.is_wall
+        wall_set = self.wall_set
 
         while d <= max_dist:
             px = x - sin_a * d
             py = y - cos_a * d
-            if is_wall(px, py):
+            gx, gy = int(px), int(py)
+            if (gx, gy) in wall_set:
                 break
             steps_count += 1
-            gx, gy = int(px), int(py)
             if (gx, gy) in road_set:
                 road_hits += 1
 
-            # Vérifie uniquement la case courante dans la grille spatiale O(1)
             cell_karts = spatial_grid.get((gx, gy))
             if cell_karts:
                 for oeid, ox, oy in cell_karts:
                     if oeid != eid:
-                        dx = px - ox
-                        dy = py - oy
-                        if dx * dx + dy * dy < 0.13:  # 0.36^2
+                        dx, dy = px - ox, py - oy
+                        if dx * dx + dy * dy < 0.13:
                             kart_penalty += (max_dist - d) * 1.4
             d += step
 
@@ -183,12 +220,8 @@ class AIDriverSystem:
         return free_dist, road_ratio, kart_penalty
 
     def _compute_batch(self, batch_args: tuple):
-        """Traite un lot d'IA par thread pour éliminer l'overhead de scheduling."""
         tasks, spatial_grid, dt = batch_args
-        out = []
-        for task in tasks:
-            out.append(self._compute_single_ai(task, spatial_grid, dt))
-        return out
+        return [self._compute_single_ai(task, spatial_grid, dt) for task in tasks]
 
     def _compute_single_ai(self, task_data: tuple, spatial_grid: dict, dt: float):
         eid, x, y, angle, speed, max_road_speed, max_grass_speed, accel_rate, stuck_timer, reverse_timer, reverse_dir = task_data
@@ -220,8 +253,7 @@ class AIDriverSystem:
             max_turn = math.radians(280.0)
             turn_dir = 1.0 if signed_err > 0.0 else -1.0
             new_angle = angle + turn_dir * max_turn * dt
-            target_spd = 1.4
-            new_speed = speed + (target_spd - speed) * min(1.0, 4.0 * dt)
+            new_speed = speed + (1.4 - speed) * min(1.0, 4.0 * dt)
             return eid, new_angle, new_speed, stuck_timer, reverse_timer, reverse_dir
 
         best_score = -1e9
@@ -255,7 +287,6 @@ class AIDriverSystem:
         return eid, new_angle, new_speed, stuck_timer, reverse_timer, reverse_dir
 
     def update(self, world: World, dt: float):
-        # Construction de la grille spatiale O(N) partagée en lecture seule
         spatial_grid = defaultdict(list)
         for eid, (tr,) in world.query(Transform):
             spatial_grid[(int(tr.x), int(tr.y))].append((eid, tr.x, tr.y))
@@ -273,7 +304,6 @@ class AIDriverSystem:
         if not tasks:
             return
 
-        # Découpe les IA en gros paquets pour chaque cœur worker (1 paquet par cœur)
         chunk_size = max(1, (len(tasks) + self.worker_count - 1) // self.worker_count)
         batches = [
             (tasks[i:i + chunk_size], spatial_grid, dt)
