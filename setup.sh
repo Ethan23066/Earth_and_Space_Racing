@@ -41,7 +41,7 @@ cd "$ROOT_DIR"
 if [ -f ".gitmodules" ]; then
     git submodule update --init --recursive
 elif [ ! -d "R2D2Engine2D" ]; then
-    git clone  R2D2Engine2D
+    git clone https://github.com/Ethan23066/Earth_and_Space_Racing R2D2Engine2D
 fi
 
 cd "$ROOT_DIR/R2D2Engine2D"
