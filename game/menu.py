@@ -55,8 +55,10 @@ FONT_5X7 = {
 
 
 class GameMenu:
-    def __init__(self):
-        self.selected_row = 0  # 0: Jouer, 1: Véhicule, 2: Taille Karts, 3: Nombre IA, 4: Quitter
+    def __init__(self, num_tracks: int = 3):
+        self.selected_row = 0  # 0: Jouer, 1: Circuit départ, 2: Véhicule, 3: Taille, 4: IA, 5: Quitter
+        self.track_idx = 0
+        self.num_tracks = max(1, num_tracks)
         self.car_idx = 0
         self.kart_scale = 0.42
         self.ai_count = 7
@@ -113,19 +115,22 @@ class GameMenu:
         right = win.is_key_pressed(_r2d2.KEY_D) or win.is_key_pressed(_r2d2.KEY_RIGHT)
         confirm = win.is_key_pressed(257) or win.is_key_pressed(32)
 
+        num_rows = 6
         if up:
-            self.selected_row = (self.selected_row - 1) % 5
+            self.selected_row = (self.selected_row - 1) % num_rows
             self.input_cd = 0.16
         elif down:
-            self.selected_row = (self.selected_row + 1) % 5
+            self.selected_row = (self.selected_row + 1) % num_rows
             self.input_cd = 0.16
         elif left or right:
             step = -1 if left else 1
-            if self.selected_row == 1 and num_cars > 0:
+            if self.selected_row == 1:
+                self.track_idx = (self.track_idx + step) % self.num_tracks
+            elif self.selected_row == 2 and num_cars > 0:
                 self.car_idx = (self.car_idx + step) % num_cars
-            elif self.selected_row == 2:
-                self.kart_scale = round(max(0.24, min(0.76, self.kart_scale + step * 0.04)), 2)
             elif self.selected_row == 3:
+                self.kart_scale = round(max(0.24, min(0.76, self.kart_scale + step * 0.04)), 2)
+            elif self.selected_row == 4:
                 big_step = step * 5 if (self.ai_count > 20 or (self.ai_count == 20 and step > 0)) else step
                 self.ai_count = max(4, self.ai_count + big_step)
             self.input_cd = 0.16
@@ -133,42 +138,43 @@ class GameMenu:
             self.input_cd = 0.25
             if self.selected_row == 0:
                 return "START"
-            if self.selected_row == 4:
+            if self.selected_row == 5:
                 return "QUIT"
 
         return None
 
     def render(self, draw_fn, car_textures: list):
-        self._draw_box(draw_fn, 0.0, 0.0, 1.48, 1.62, (0.04, 0.06, 0.10, 0.94), (0.0, 0.82, 1.0, 1.0), 0.010)
+        self._draw_box(draw_fn, 0.0, 0.0, 1.48, 1.66, (0.04, 0.06, 0.10, 0.94), (0.0, 0.82, 1.0, 1.0), 0.010)
 
-        self._draw_label(draw_fn, 0.0, 0.62, "EARTH AND SPACE RACE", 0.085, (0.0, 0.90, 1.0, 1.0))
-        self._draw_label(draw_fn, 0.0, 0.49, "CIRCUIT ALEATOIRE - MODE SURVIE", 0.038, (1.0, 0.75, 0.24, 1.0))
+        self._draw_label(draw_fn, 0.0, 0.65, "EARTH AND SPACE RACE", 0.080, (0.0, 0.90, 1.0, 1.0))
+        self._draw_label(draw_fn, 0.0, 0.53, "ROTATION DE CIRCUIT TOUS LES 3 TOURS", 0.034, (1.0, 0.75, 0.24, 1.0))
 
         items = [
             "LANCER LA COURSE",
+            f"DEPART MAP : < #{self.track_idx + 1} / {self.num_tracks} >",
             f"VEHICULE : < #{self.car_idx + 1} / {max(1, len(car_textures))} >",
             f"TAILLE KARTS : < {int(round(self.kart_scale * 100))}% >",
             f"ADVERSAIRES IA : < {self.ai_count} >",
             "QUITTER",
         ]
 
-        start_y = 0.27
+        start_y = 0.34
         for i, label in enumerate(items):
-            y = start_y - i * 0.20
+            y = start_y - i * 0.175
             is_sel = (i == self.selected_row)
             fill_col = (0.0, 0.52, 0.78, 0.85) if is_sel else (0.10, 0.13, 0.20, 0.85)
             border_col = (1.0, 0.90, 0.30, 1.0) if is_sel else (0.28, 0.36, 0.48, 1.0)
             txt_col = (1.0, 1.0, 1.0, 1.0) if is_sel else (0.72, 0.78, 0.86, 1.0)
 
-            self._draw_box(draw_fn, 0.0, y, 1.12, 0.125, fill_col, border_col, 0.007)
-            self._draw_label(draw_fn, 0.0, y, label, 0.044, txt_col)
+            self._draw_box(draw_fn, 0.0, y, 1.12, 0.11, fill_col, border_col, 0.007)
+            self._draw_label(draw_fn, 0.0, y, label, 0.040, txt_col)
 
         if car_textures:
             tex = car_textures[self.car_idx % len(car_textures)]
             preview_scale = self.kart_scale * 0.42
-            draw_fn(tex, 0.64, 0.07, preview_scale * (750.0 / 900.0), preview_scale, angle=3.14159265)
+            draw_fn(tex, 0.65, 0.02, preview_scale * (750.0 / 900.0), preview_scale, angle=3.14159265)
 
-        self._draw_label(draw_fn, 0.0, -0.69, "Z/S : NAVIGUER | Q/D : MODIFIER | ENTREE : VALIDER", 0.028, (0.62, 0.70, 0.80, 1.0))
+        self._draw_label(draw_fn, 0.0, -0.72, "Z/S : NAVIGUER | Q/D : MODIFIER | ENTREE : VALIDER", 0.028, (0.62, 0.70, 0.80, 1.0))
 
     def cleanup(self):
         self._text_cache.clear()

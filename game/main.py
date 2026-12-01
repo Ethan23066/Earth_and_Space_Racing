@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Earth and Space Race - Orchestrateur principal (R2D2Engine2D - Game Off 2026).
 """
@@ -25,14 +24,16 @@ from ui import RaceHUD
 
 
 class EarthAndSpaceRace:
-    TRACK_LIST = ("race_earth1.json", "race_space1.json")
+    # Remplacez "race_new1.json" par le nom exact de votre nouvelle map dans game/assets/
+    TRACK_LIST = ("race_earth1.json", "race_space1.json", "race_new1.json")
+    LAPS_PER_TRACK = 3
 
     def __init__(self):
         self.win = _r2d2.Window(900, 750, "Earth and Space Race - R2D2Engine2D")
         self.gfx = GameRenderer(900, 750)
         self.assets = AssetManager()
         self.car_textures = self.assets.load_car_textures()
-        self.menu = GameMenu()
+        self.menu = GameMenu(num_tracks=len(self.TRACK_LIST))
         self.hud = RaceHUD()
         self.player = PlayerSystem(self.win, self.is_road)
 
@@ -40,6 +41,9 @@ class EarthAndSpaceRace:
         self.track = None
         self.ai_system = None
         self.car_idx, self.kart_scale, self.ai_count = 0, 0.42, 7
+        self.track_idx = 0
+        self.stage_num = 1
+        self.total_laps_completed = 0
         self.state, self.loading_frames, self.countdown_timer, self.esc_cd = "MENU", 0, 0.0, 0.0
 
         self.fps_timer, self.fps_frames, self.current_fps = 0.0, 0, 0
@@ -57,14 +61,12 @@ class EarthAndSpaceRace:
         return 0
 
     def is_wall(self, x: float, y: float, angle: float = 0.0, radius_scale: float = 1.0) -> bool:
-        # Demi-dimensions calées sur le sprite réel (kart_scale)
         half_w = self.kart_scale * 0.26 * radius_scale
         half_l = self.kart_scale * 0.36 * radius_scale
 
         fwd_x, fwd_y = -math.sin(angle), -math.cos(angle)
         right_x, right_y = math.cos(angle), -math.sin(angle)
 
-        # 6 points précis autour du châssis orienté
         offsets = (
             (fwd_x * half_l - right_x * half_w, fwd_y * half_l - right_y * half_w),
             (fwd_x * half_l + right_x * half_w, fwd_y * half_l + right_y * half_w),
@@ -100,6 +102,7 @@ class EarthAndSpaceRace:
 
     def is_finish(self, x: float, y: float) -> bool:
         return self._has_gid(x, y, self.track.finish_gids)
+
     def _stop_ai(self):
         if self.ai_system is not None:
             self.ai_system.shutdown()
@@ -107,10 +110,15 @@ class EarthAndSpaceRace:
 
     def load_track(self):
         self._stop_ai()
-        track_idx = getattr(self.menu, "track_idx", 0)
-        chosen = next((self.TRACK_LIST[(track_idx + o) % len(self.TRACK_LIST)]
-                       for o in range(len(self.TRACK_LIST))
-                       if (ASSETS_DIR / self.TRACK_LIST[(track_idx + o) % len(self.TRACK_LIST)]).is_file()), None)
+        chosen = None
+        for offset in range(len(self.TRACK_LIST)):
+            idx = (self.track_idx + offset) % len(self.TRACK_LIST)
+            candidate = self.TRACK_LIST[idx]
+            if (ASSETS_DIR / candidate).is_file():
+                chosen = candidate
+                self.track_idx = idx
+                break
+
         if not chosen:
             raise FileNotFoundError(f"Aucun circuit trouvé dans {ASSETS_DIR}")
 
@@ -149,6 +157,16 @@ class EarthAndSpaceRace:
             self.world, self.progress_map, self.total_track_cells,
             self.player_eid, self.player, self.is_finish, self.lap
         )
+
+        # Changement automatique de circuit tous les 3 tours
+        if self.lap > self.LAPS_PER_TRACK:
+            self._stop_ai()
+            self.total_laps_completed += self.LAPS_PER_TRACK
+            self.stage_num += 1
+            self.track_idx = (self.track_idx + 1) % len(self.TRACK_LIST)
+            self.state, self.loading_frames = "LOADING", 2
+            return
+
         if self.player.hp <= 0.0:
             self._stop_ai()
             self.state = "GAMEOVER"
@@ -160,14 +178,17 @@ class EarthAndSpaceRace:
         if self.state == "MENU":
             self.menu.render(draw, self.car_textures)
         elif self.state == "LOADING":
-            self.menu._draw_box(draw, 0.0, 0.0, 1.15, 0.36, (0.04, 0.06, 0.10, 0.92), (0.0, 0.85, 1.0, 1.0), 0.006)
-            self.menu._draw_label(draw, 0.0, 0.06, "CHARGEMENT DU CIRCUIT...", 0.052, (0.0, 0.9, 1.0, 1.0))
-            self.menu._draw_label(draw, 0.0, -0.06, f"Generation de {self.ai_count} pilotes IA", 0.036, (0.85, 0.9, 1.0, 1.0))
+            self.menu._draw_box(draw, 0.0, 0.0, 1.25, 0.42, (0.04, 0.06, 0.10, 0.92), (0.0, 0.85, 1.0, 1.0), 0.006)
+            self.menu._draw_label(draw, 0.0, 0.09, f"CIRCUIT #{self.track_idx + 1} - ETAPE {self.stage_num}", 0.052, (0.0, 0.9, 1.0, 1.0))
+            self.menu._draw_label(draw, 0.0, -0.05, f"Generation de {self.ai_count} pilotes IA", 0.036, (0.85, 0.9, 1.0, 1.0))
         else:
             p_tr = self.world.get(self.player_eid, Transform)
             cam = (p_tr.x, p_tr.y, p_tr.angle) if p_tr else (1.5, 1.5, 0.0)
             self.gfx.render_world(self.track, self.world, *cam)
-            self.hud.render(draw, self.player.hp, self.lap, self.player_rank, len(self.live_standings), self.player_lap_pct, self.gap_pct)
+            self.hud.render(
+                draw, self.player.hp, self.lap, self.LAPS_PER_TRACK, self.stage_num,
+                self.player_rank, len(self.live_standings), self.player_lap_pct, self.gap_pct
+            )
             karts_pos = [("", tr.x, tr.y, eid == self.player_eid) for eid, (tr,) in self.world.query(Transform)]
             self.hud.render_minimap_and_board(draw, self.track.width, self.track.height, self.road_cells_list, self.finish_cells, karts_pos, self.live_standings)
 
@@ -178,11 +199,12 @@ class EarthAndSpaceRace:
                 self.menu._draw_label(draw, 0.0, 0.12, str(step), 0.11, col)
 
             if self.state == "GAMEOVER":
-                self.menu._draw_box(draw, 0.0, 0.04, 1.18, 0.56, (0.04, 0.05, 0.09, 0.94), (1.0, 0.25, 0.30, 1.0), 0.007)
-                self.menu._draw_label(draw, 0.0, 0.20, "KART DETRUIT !", 0.068, (1.0, 0.25, 0.30, 1.0))
-                self.menu._draw_label(draw, 0.0, 0.06, f"Tours : {self.lap - 1} ({self.player_lap_pct}%)  |  Rang : {self.player_rank}/{len(self.live_standings)}", 0.034, (0.95, 0.95, 1.0, 1.0))
-                self.menu._draw_label(draw, 0.0, -0.07, "ENTREE / ESPACE : Rejouer", 0.036, (0.2, 1.0, 0.45, 1.0))
-                self.menu._draw_label(draw, 0.0, -0.17, "ECHAP : Retour au Menu", 0.032, (0.75, 0.82, 0.92, 1.0))
+                total_laps = self.total_laps_completed + (self.lap - 1)
+                self.menu._draw_box(draw, 0.0, 0.04, 1.24, 0.58, (0.04, 0.05, 0.09, 0.94), (1.0, 0.25, 0.30, 1.0), 0.007)
+                self.menu._draw_label(draw, 0.0, 0.21, "KART DETRUIT !", 0.068, (1.0, 0.25, 0.30, 1.0))
+                self.menu._draw_label(draw, 0.0, 0.07, f"Circuits : {self.stage_num} | Tours : {total_laps} ({self.player_lap_pct}%)", 0.032, (0.95, 0.95, 1.0, 1.0))
+                self.menu._draw_label(draw, 0.0, -0.06, "ENTREE / ESPACE : Rejouer", 0.036, (0.2, 1.0, 0.45, 1.0))
+                self.menu._draw_label(draw, 0.0, -0.16, "ECHAP : Retour au Menu", 0.032, (0.75, 0.82, 0.92, 1.0))
 
         fps_col = (0.2, 1.0, 0.4, 1.0) if self.current_fps >= 55 else (1.0, 0.75, 0.2, 1.0)
         self.menu._draw_box(draw, -0.82, -0.92, 0.30, 0.075, (0.04, 0.06, 0.10, 0.85), fps_col, 0.004)
@@ -190,6 +212,7 @@ class EarthAndSpaceRace:
         self.menu._draw_box(draw, -0.36, -0.92, 0.56, 0.075, (0.04, 0.06, 0.10, 0.85), (0.0, 0.85, 1.0, 1.0), 0.004)
         self.menu._draw_label(draw, -0.36, -0.92, f"CPU:{self.current_cpu_pct}% RAM:{self.current_ram_mb}Mo", 0.028, (0.0, 0.85, 1.0, 1.0))
         self.gfx.end_frame()
+
     def run(self):
         last = time.perf_counter()
         try:
@@ -216,7 +239,12 @@ class EarthAndSpaceRace:
                         break
                     action = self.menu.update(self.win, dt, len(self.car_textures))
                     if action == "START":
-                        self.car_idx, self.kart_scale, self.ai_count = self.menu.car_idx, self.menu.kart_scale, self.menu.ai_count
+                        self.car_idx = self.menu.car_idx
+                        self.kart_scale = self.menu.kart_scale
+                        self.ai_count = self.menu.ai_count
+                        self.track_idx = self.menu.track_idx
+                        self.stage_num = 1
+                        self.total_laps_completed = 0
                         self.state, self.loading_frames = "LOADING", 2
                     elif action == "QUIT":
                         break
@@ -232,6 +260,8 @@ class EarthAndSpaceRace:
                         self._stop_ai()
                         self.state, self.esc_cd = "MENU", 0.25
                     elif self.win.is_key_pressed(257) or self.win.is_key_pressed(32):
+                        self.stage_num = 1
+                        self.total_laps_completed = 0
                         self.state, self.loading_frames = "LOADING", 2
                 else:
                     if self.win.is_key_pressed(256) and self.esc_cd <= 0.0:
@@ -254,4 +284,3 @@ class EarthAndSpaceRace:
 
 if __name__ == "__main__":
     EarthAndSpaceRace().run()
-

@@ -1,6 +1,6 @@
 """
 HUD / Interface de course en pixel-art procédural pour R2D2Engine2D.
-Affiche : Position, Tour, Santé exacte (barre + %), Temps au tour, Dernier tour, Écart et Minimap.
+Affiche : Position, Tour (1/3), Étape, Santé exacte (barre + %), Progression et Minimap.
 """
 
 import _r2d2
@@ -74,14 +74,15 @@ class RaceHUD:
                 draw_fn(tex, cursor_x, y, cw, ch, angle=0.0, col=col)
             cursor_x += step
 
-    def render(self, draw_fn, hp: float, lap: int, rank: int, total_karts: int, lap_pct: int, gap_pct: float):
+    def render(self, draw_fn, hp: float, lap: int, max_laps: int, stage: int, rank: int, total_karts: int, lap_pct: int, gap_pct: float):
         # Bandeau supérieur semi-sombre
         draw_fn(self.box_tex, 0.0, 0.89, 2.0, 0.22, angle=0.0, col=(0.02, 0.03, 0.05, 0.80))
 
-        # 1. Gauche : Position (POS 1/8) et Tour actuel (LAP 2)
+        # 1. Gauche : Position (POS 1/8) et Tour actuel (LAP 1/3 - MAP 1)
         pos_col = (1.0, 0.85, 0.25, 1.0) if rank == 1 else (0.9, 0.95, 1.0, 1.0)
         self.draw_text(draw_fn, f"POS {rank}/{total_karts}", -0.94, 0.93, 0.022, 0.042, col=pos_col, align="left")
-        self.draw_text(draw_fn, f"LAP {lap}", -0.94, 0.86, 0.022, 0.042, col=(0.45, 0.85, 1.0, 1.0), align="left")
+        disp_lap = min(lap, max_laps)
+        self.draw_text(draw_fn, f"LAP {disp_lap}/{max_laps} M{stage}", -0.94, 0.86, 0.020, 0.038, col=(0.45, 0.85, 1.0, 1.0), align="left")
 
         # 2. Centre : Rapport de Santé (Barre visuelle + pourcentage exact)
         hp_clamped = max(0.0, min(100.0, hp))
@@ -118,7 +119,6 @@ class RaceHUD:
             karts_info: list[tuple[str, float, float, bool]],
             standings_progress: list[tuple[float, float, int, bool]],
     ):
-        # --- 1. RAIL DE CLASSEMENT (Top 12 + Joueur pour rester fluide même à 1000 IA) ---
         if standings_progress:
             rail_x = -0.92
             rail_y_min = -0.62
@@ -144,7 +144,6 @@ class RaceHUD:
                     draw_fn(self.box_tex, rail_x, py, 0.048, 0.056, angle=0.0, col=(0.85, 0.25, 0.30, 0.92))
                     self.draw_text(draw_fn, str(rank_num), rail_x, py, 0.016, 0.028, col=(1.0, 1.0, 1.0, 1.0), align="center")
 
-        # --- 2. MINIMAP TEMPS RÉEL (Bas-Droite, échantillonnée à 45 points max) ---
         mm_h = 0.35
         mm_w = mm_h * (750.0 / 900.0)
         cx, cy = 0.95 - mm_w * 0.5, -0.95 + mm_h * 0.5
