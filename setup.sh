@@ -59,11 +59,11 @@ cat << LAUNCH > "$ROOT_DIR/play.sh"
 cd "\$(dirname "\${BASH_SOURCE}")"
 exec "$PYTHON_BIN" game/main.py "\$@"
 LAUNCH
-chmod +x "$ROOT_DIR/play.sh"
+chmod +x "$ROOT_DIR/run.sh"
 
 echo "=================================================="
 echo " Installation terminée avec succès !"
-echo " Lancez le jeu avec : ./play.sh"
+echo " Lancez le jeu avec : ./run.sh"
 echo "=================================================="
 
 chmod +x /home/ethan/Earth_and_Space_Race/setup.sh
