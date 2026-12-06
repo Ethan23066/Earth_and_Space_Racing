@@ -1,4 +1,3 @@
-  GNU nano 8.4                                                                                                                                                         setup.sh
 #!/usr/bin/env bash
 set -e
 
