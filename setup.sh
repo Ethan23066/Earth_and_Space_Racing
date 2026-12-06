@@ -25,7 +25,7 @@ if [ ! -x "$PYTHON_BIN" ]; then
     echo "Python 3.14.8t introuvable dans $PYTHON_PREFIX -> téléchargement et compilation..."
     TMP_PY="/tmp/python-3.14.8-build"
     rm -rf "$TMP_PY" && mkdir -p "$TMP_PY" && cd "$TMP_PY"
-    curl -LO https://python.org
+    curl -LO https://python.org/ftp/python/3.14.8
     tar -xzf Python-3.14.8.tgz
     cd Python-3.14.8
     ./configure --prefix="$PYTHON_PREFIX" --disable-gil --enable-optimizations
